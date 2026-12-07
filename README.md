@@ -32,9 +32,10 @@ Proj 是个 WPF 工单程序，数据在 MySQL。手工点界面的流程是：�
 3. 把 scripts/proj-defaults.example.json 复制成 scripts/proj-defaults.json，
    然后问我这几个值：oper（我的名字）、leader（负责人）、tele（客户联系人）、
    client（客户名）、conn（数据库连接串，或直接沿用 D:\Proj\Proj.exe.config 里的 DBConnStr）
-4. 填好后跑 scripts/ProjTaskTool.exe --name "安装验证" 试运行一次，
+4. 填好后先跑 scripts/check-env.ps1 自检，把我 FAIL 的项按提示补齐
+5. 自检全部通过后再跑 scripts/ProjTaskTool.exe --name "安装验证" 试运行一次，
    把输出里的 oper / leader / client / tele / status / category 给我核对
-5. 试运行成功就说明装好了，不要加 --commit
+6. 试运行成功就说明装好了，不要加 --commit
 ```
 
 ### 手动装
@@ -44,8 +45,11 @@ git clone https://github.com/1938321675/proj-task-register.git ~/.dsh/skills/pro
 cd ~/.dsh/skills/proj-task-register/scripts
 cp proj-defaults.example.json proj-defaults.json
 # 编辑 proj-defaults.json 填自己的信息
-./ProjTaskTool.exe --name "安装验证"      # 试运行，不写库
+powershell -ExecutionPolicy Bypass -File check-env.ps1   # 自检，缺什么会直接说
+./ProjTaskTool.exe --name "安装验证"                       # 试运行，不写库
 ```
+
+`check-env.ps1` 会逐项检查配置文件、Proj 目录、依赖 DLL、.NET 版本，最后用一次试运行真实探测数据库连通性，全程不写库。有 FAIL 项时退出码为 1，Agent 可以据此判断是否继续。
 
 Windows PowerShell 下路径是 `C:\Users\<你>\.dsh\skills\proj-task-register`。
 
@@ -132,6 +136,7 @@ scripts/ProjTaskTool.exe        新建任务 + 改字段，主工具
 scripts/ProjTaskTool.cs         源码，改完用 build.ps1 重编译
 scripts/UpdateText.exe          给已有任务补/改描述
 scripts/UpdateText.cs           源码
+scripts/check-env.ps1           环境自检，安装后先跑这个
 scripts/build.ps1               重编译脚本
 scripts/proj-defaults.example.json  本机配置模板
 evals/evals.json                技能自测用例

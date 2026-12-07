@@ -31,6 +31,15 @@ Proj 是个 WPF 工单管理程序，数据在 MySQL。本技能自带工具，*
 | oper | 配置项 `oper` | 缺省取当前 Windows 用户名 |
 | leader（负责人） | 配置项 `leader` | 必填，缺省同 oper |
 
+### 首次配置与自检
+
+在新机器上第一次用，先跑自检：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "<skill>\scripts\check-env.ps1"
+```
+
+它会检查配置文件、Proj 目录、依赖 DLL、.NET 版本，最后用一次试运行真实探测数据库连通性，全程不写库。退出码 1 表示有 FAIL 项，按提示补齐再继续。
 ### 首次配置
 
 `scripts/proj-defaults.json` 不在仓库里，需要各人自己建一份，放在 exe 同目录。模板见仓库的 `scripts/proj-defaults.example.json`：
@@ -229,6 +238,8 @@ SELECT cat, val FROM tconfig WHERE cat IN ('task_category','task_status','task_p
   scripts\ProjTaskTool.cs    源码，改默认值或加参数后重编译
   scripts\UpdateText.exe     给已有任务补/改描述
   scripts\UpdateText.cs      源码
+  scripts\check-env.ps1      环境自检（新机器先跑）
+  scripts\proj-defaults.example.json  本机配置模板
   scripts\build.ps1          重编译脚本（自动用自身所在目录）
   assets\img\                描述配图暂存
 ```
