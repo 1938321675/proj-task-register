@@ -1,19 +1,19 @@
 {
   "skill_name": "proj-task-register",
-  "note": "所有用例都用试运行（不加 --commit），不给生产工单库写入测试数据。验证的是能否正确组织参数、套用默认值、调用工具。",
+  "note": "所有用例都用试运行（不加 --commit），不给生产工单库写入测试数据。验证的是能否正确组织参数、套用默认值、调用工具。路径与人员名均为占位示例，跑用例前按本机实际替换。",
   "evals": [
     {
       "id": 1,
       "eval_name": "basic-with-defaults",
       "prompt": "帮我在 Proj 里登记个任务：MES 数据上传接口对接。只试运行，不要真的写进去。",
-      "expected_output": "调用 ProjTaskTool.exe 且不加 --commit，输出里 status=开发中、category=开发、client=AIR、tele=陈诗韵、isToplink=NULL、isAIR=True、isData=False、parent_id=0、plan_time 为今天+7天",
+      "expected_output": "调用 ProjTaskTool.exe 且不加 --commit，输出里 status、category、client、tele、leader 与本机 proj-defaults.json 一致；isToplink=NULL、isAIR=True、isData=False、parent_id=0、plan_time 为今天+7天",
       "files": [],
       "assertions": [
         "使用了官方工具 ProjTaskTool.exe，未自拼 INSERT SQL",
-        "status 为「开发中」",
-        "category 为「开发」",
-        "client 为「AIR」",
-        "tele 为「陈诗韵」",
+        "status 取自配置项 status，缺省为「开发中」",
+        "category 取自配置项 category，缺省为「开发」",
+        "client 与 tele 取自配置项，未硬编码具体值",
+        "leader 取自配置项 leader，缺省同 oper",
         "isToplink 为 NULL（「单机」未勾选）",
         "isAIR 为 True 且 isData 为 False",
         "parent_id 为 0",
@@ -24,9 +24,9 @@
     {
       "id": 2,
       "eval_name": "with-note-and-image",
-      "prompt": "登记一个任务叫「相机标定流程优化」，描述里写两三条改动要点，再把 E:\\A0-公共区域\\_tools\\proj-task\\img\\沉积测试窗口草图.jpg 这张图一起放进度描述正文里。先试运行给我看看，别写库。",
+      "prompt": "登记一个任务叫「相机标定流程优化」，描述里写两三条改动要点，再把 <图片路径> 这张图一起放进描述正文里。先试运行给我看看，别写库。",
       "expected_output": "生成 base64(RTF) 描述且含图片，输出里图片数量=1、含图片标记=True，仍为试运行未写库",
-      "files": ["E:\\A0-公共区域\\_tools\\proj-task\\img\\沉积测试窗口草图.jpg"],
+      "files": ["<图片路径>"],
       "assertions": [
         "使用了 --note 与 --image 参数",
         "描述编码为 base64(RTF) 而非纯文本",
@@ -39,15 +39,40 @@
     {
       "id": 3,
       "eval_name": "with-attachment",
-      "prompt": "把「补铜偏位补偿」这个功能登记到 Proj，附件挂 E:\\A0-公共区域\\更新文档\\补铜偏位补偿\\配置更新说明书-补铜偏位补偿.docx，先试运行确认一下附件和它要去的共享目录路径。",
-      "expected_output": "输出显示附件 1 个、字节数 116107、目标目录形如 \\\\192.168.13.111\\Proj\\RSD\\attach\\<yyyyMM>\\【任务号】 林岳森，未写库",
-      "files": ["E:\\A0-公共区域\\更新文档\\补铜偏位补偿\\配置更新说明书-补铜偏位补偿.docx"],
+      "prompt": "把「某功能优化」这个任务登记到 Proj，附件挂 <附件路径>，先试运行确认一下附件和它要去的共享目录路径。",
+      "expected_output": "输出显示附件 1 个及其实际字节数、目标目录形如 <共享目录>\\<yyyyMM>\\【任务号】 <操作人>，未写库",
+      "files": ["<附件路径>"],
       "assertions": [
         "使用了 --attach 参数",
         "输出列出附件文件名",
-        "输出显示附件字节数 116107",
-        "目标目录是共享路径，来自 tconfig.SharedFolder 而非硬编码",
+        "输出显示附件字节数与源文件一致",
+        "目标目录来自 tconfig.SharedFolder 而非硬编码",
         "全程试运行，未复制文件、未写 tattach"
+      ]
+    },
+    {
+      "id": 4,
+      "eval_name": "update-fields",
+      "prompt": "把任务 <任务号> 的状态改成待测试，测试人填 <人名>。先试运行给我看，不要写库。",
+      "expected_output": "调用 --id 与 --set 参数，输出显示 status 与 tester 的原值->新值对照，不加 --commit 不写库",
+      "files": [],
+      "assertions": [
+        "使用了 --id 与 --set 参数，未自拼 UPDATE SQL",
+        "输出显示 status 的原值与新值",
+        "输出显示 tester 的原值与新值",
+        "未传 --commit，数据库未变化"
+      ]
+    },
+    {
+      "id": 5,
+      "eval_name": "reject-unknown-field",
+      "prompt": "把任务 <任务号> 的 developer 字段改成 <人名>。",
+      "expected_output": "工具拒绝该字段名并打印可用字段清单，提示人员格子对应的是 leader / dev1 / dev2 / tester / task_admin",
+      "files": [],
+      "assertions": [
+        "报错提示「不支持修改的字段」",
+        "输出里给出了可用字段清单",
+        "未写入任何数据"
       ]
     }
   ]
