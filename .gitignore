@@ -1,0 +1,10 @@
+# 本机配置：含各自环境的数据库连接串，不入仓库
+scripts/proj-defaults.json
+
+# 描述配图暂存，按需自行放置
+assets/img/*
+!assets/img/.gitkeep
+
+# 编译中间产物
+*.pdb
+*.tmp

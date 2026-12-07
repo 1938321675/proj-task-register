@@ -1,0 +1,54 @@
+{
+  "skill_name": "proj-task-register",
+  "note": "所有用例都用试运行（不加 --commit），不给生产工单库写入测试数据。验证的是能否正确组织参数、套用默认值、调用工具。",
+  "evals": [
+    {
+      "id": 1,
+      "eval_name": "basic-with-defaults",
+      "prompt": "帮我在 Proj 里登记个任务：MES 数据上传接口对接。只试运行，不要真的写进去。",
+      "expected_output": "调用 ProjTaskTool.exe 且不加 --commit，输出里 status=开发中、category=开发、client=AIR、tele=陈诗韵、isToplink=NULL、isAIR=True、isData=False、parent_id=0、plan_time 为今天+7天",
+      "files": [],
+      "assertions": [
+        "使用了官方工具 ProjTaskTool.exe，未自拼 INSERT SQL",
+        "status 为「开发中」",
+        "category 为「开发」",
+        "client 为「AIR」",
+        "tele 为「陈诗韵」",
+        "isToplink 为 NULL（「单机」未勾选）",
+        "isAIR 为 True 且 isData 为 False",
+        "parent_id 为 0",
+        "plan_time 为今天 + 7 天",
+        "全程试运行，ttask 行数未变化"
+      ]
+    },
+    {
+      "id": 2,
+      "eval_name": "with-note-and-image",
+      "prompt": "登记一个任务叫「相机标定流程优化」，描述里写两三条改动要点，再把 E:\\A0-公共区域\\_tools\\proj-task\\img\\沉积测试窗口草图.jpg 这张图一起放进度描述正文里。先试运行给我看看，别写库。",
+      "expected_output": "生成 base64(RTF) 描述且含图片，输出里图片数量=1、含图片标记=True，仍为试运行未写库",
+      "files": ["E:\\A0-公共区域\\_tools\\proj-task\\img\\沉积测试窗口草图.jpg"],
+      "assertions": [
+        "使用了 --note 与 --image 参数",
+        "描述编码为 base64(RTF) 而非纯文本",
+        "输出显示图片数量为 1",
+        "输出显示含图片标记为 True",
+        "任务名正确传递为「相机标定流程优化」",
+        "全程试运行，数据库未写入"
+      ]
+    },
+    {
+      "id": 3,
+      "eval_name": "with-attachment",
+      "prompt": "把「补铜偏位补偿」这个功能登记到 Proj，附件挂 E:\\A0-公共区域\\更新文档\\补铜偏位补偿\\配置更新说明书-补铜偏位补偿.docx，先试运行确认一下附件和它要去的共享目录路径。",
+      "expected_output": "输出显示附件 1 个、字节数 116107、目标目录形如 \\\\192.168.13.111\\Proj\\RSD\\attach\\<yyyyMM>\\【任务号】 林岳森，未写库",
+      "files": ["E:\\A0-公共区域\\更新文档\\补铜偏位补偿\\配置更新说明书-补铜偏位补偿.docx"],
+      "assertions": [
+        "使用了 --attach 参数",
+        "输出列出附件文件名",
+        "输出显示附件字节数 116107",
+        "目标目录是共享路径，来自 tconfig.SharedFolder 而非硬编码",
+        "全程试运行，未复制文件、未写 tattach"
+      ]
+    }
+  ]
+}

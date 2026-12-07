@@ -1,0 +1,11 @@
+{
+  "_说明": "复制本文件为 proj-defaults.json，放到与 ProjTaskTool.exe 同一目录，按自己环境填写。proj-defaults.json 不入仓库。",
+  "base_dir": "D:\\Proj",
+  "oper": "你的名字",
+  "leader": "你的名字",
+  "tele": "客户联系人",
+  "client": "客户名",
+  "category": "开发",
+  "status": "开发中",
+  "conn": "server=<MySQL地址>;port=3306;user=<账号>;password=<密码>;database=proj;CharSet=utf8;SslMode=Prefered;Old Guids=true;Default Command Timeout=630;"
+}
