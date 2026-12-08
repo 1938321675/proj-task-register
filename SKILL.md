@@ -1,6 +1,6 @@
 ---
 name: proj-task-register
-description: 把任务登记到本机或局域网内的 Proj 工单系统（Proj.exe + MySQL 的 proj 库）。只要用户说「登记任务」「加个任务」「记到工单里」「写进 Proj」「这个也登记一下」「给任务挂附件」「补一下任务描述」「改任务状态」「把状态改成待测试」「把测试人填成谁」等，就使用本技能，即使没说「Proj」两个字。也适用于用户刚完成一项工作、说「把它记下来」而上下文明显指向工单系统的情形。涉及新建任务、富文本描述（可带图片）、附件上传、状态与人员字段修改四类操作。
+description: 把任务登记到本机或局域网内的 Proj 工单系统（Proj.exe + MySQL 的 proj 库）。只要用户说「登记任务」「加个任务」「记到工单里」「写进 Proj」「这个也登记一下」「给任务挂附件」「补一下任务描述」「改任务状态」「把状态改成待测试」「把测试人填成谁」等，就使用本技能，即使没说「Proj」两个字。也适用于用户刚完成一项工作、说「把它记下来」而上下文明显指向工单系统的情形。涉及新建任务、富文本描述（可带图片）、附件上传、状态与人员字段修改，以及只读读取任务需求五类操作。
 metadata:
   short-description: 用官方 BLL 层往 Proj 工单系统登记任务、写描述、传附件
 ---
@@ -200,6 +200,36 @@ SELECT COUNT(*) FROM tconfig WHERE cat='task_category' AND val=(SELECT category 
 
 用 `--id` + `--set`，见上文「改已有任务的字段」。不要直接 `UPDATE ttask SET status=...`：`BLL.Task.Update` 里带着人员清空时的完成标志联动规则，绕过去会攒出脏数据。全库现有 6 条「`is_dev1_finish` 为空但 `dev1_finish_time` 有值」的记录就是这类痕迹。
 
+## 读取任务需求（--show）
+
+做开发前先读需求时用这个命令。只读，不写库，不改任何字段：
+
+```powershell
+& "<skill>\scripts\ProjTaskTool.exe" --show <任务号> --out <输出目录>\<任务号>.md
+```
+
+输出三部分：
+
+- **任务字段**：状态、类别、负责人、客户、联系方式、需求人、申请时间、计划完成
+- **需求正文**：把 `ttext` 里的 `base64(RTF)` 还原成 Markdown，保留原有段落结构
+- **附件清单**：文件名、共享目录、文件是否真实存在
+
+不给 `--out` 就直接打印到标准输出；给了就写成 UTF-8 无 BOM 的 `.md` 文件。
+
+### 正文里的图片
+
+需求里的图片在 `ttext` 中是内嵌对象，纯文本提取时位置会被吃掉。工具把它们导出成 PNG，放在与 md 同目录的 `<任务号>-img\` 下，Markdown 里按原顺序插入 `![图 1](3451-img/img1.png)` 这样的引用。
+
+图片必须落到磁盘才能读到内容。Agent 看完 Markdown 后，用读图工具打开引用的 PNG 才看得到表格、截图里的信息。`--imgout` 可以把图片指到别的位置。
+
+### 任务名的信息量有限
+
+`name` 只有 50 字，库里有一批就叫「报表」「软件点检」这样的。判断需求一律以正文和附件为准，不看名字。`brief` 是进度备注（实测有「免费」「收集中」「待梁工处理」），不是需求摘要。
+
+### 一个任务可能有多条描述
+
+全库 3083 个任务对应 3085 条 `ttext` 记录，工具按 `created_dt, id` 顺序全部取出后依次拼接，不会只读第一条。
+
 ## 关键约束
 
 **parent_id 必须为 0。** 全库 3078 条都是 0，`vw_tasklist` 的筛选条件就是 `parent_id = 0`。工具已强制写 0，改工具时不要动它。
@@ -247,7 +277,7 @@ SELECT cat, val FROM tconfig WHERE cat IN ('task_category','task_status','task_p
 ```
 <skill>\
   SKILL.md
-  scripts\ProjTaskTool.exe   新建任务（+描述+图片+附件）；--id 改字段
+  scripts\ProjTaskTool.exe   新建任务（+描述+图片+附件）；--id 改字段；--show 只读查看需求
   scripts\ProjTaskTool.cs    源码，改默认值或加参数后重编译
   scripts\UpdateText.exe     给已有任务补/改描述
   scripts\UpdateText.cs      源码

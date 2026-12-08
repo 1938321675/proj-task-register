@@ -105,7 +105,8 @@ namespace ProjTaskTool
 
             // --name 只在新建模式必填，--id 改字段模式不需要
             bool isEditMode = args.ContainsKey("id");
-            if (!isEditMode && (!args.ContainsKey("name") || string.IsNullOrWhiteSpace(args["name"])))
+            bool isShowMode = args.ContainsKey("show");
+            if (!isEditMode && !isShowMode && (!args.ContainsKey("name") || string.IsNullOrWhiteSpace(args["name"])))
             { Console.Error.WriteLine("缺少必填 --name"); return 2; }
             bool commit = args.ContainsKey("commit");
 
@@ -114,6 +115,9 @@ namespace ProjTaskTool
 
             var taskSvc = Activator.CreateInstance(tBllTask);
             var textSvc = Activator.CreateInstance(tBllText);
+            // ---- 只读查看任务需求（--show 模式）：不写库，输出 Markdown 后结束 ----
+            if (args.ContainsKey("show"))
+                return RunShow(tBllTask, tTask, taskSvc, connStr, args);
             // ---- 改已有任务的字段（--id 模式）：在新建流程之前分流 ----
             if (isEditMode)
                 return RunSet(tBllTask, tTask, taskSvc, connStr, args, rawArgs, commit);
@@ -616,6 +620,238 @@ namespace ProjTaskTool
             return d;
         }
 
+        // ==================== 只读查看任务（--show）：输出需求 Markdown，不写库 ====================
+
+        // 任务正文以 base64(RTF) 存在 ttext.text 里，图片是内嵌对象。
+        // 直接提取纯文本时图片位置会被吃掉，所以图片单独导成 PNG，Markdown 里按原段落顺序插回引用。
+        private sealed class DocPart
+        {
+            public bool IsImage;
+            public string Text;
+            public BitmapSource Image;
+        }
+
+        // 把 base64(RTF) 还原成「文字片段 / 图片」的有序列表。必须在 STA 线程中调用。
+        private static List<DocPart> ParseRtf(string base64)
+        {
+            var parts = new List<DocPart>();
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(base64); }
+            catch { parts.Add(new DocPart { Text = "（描述不是有效的 base64，无法还原）" }); return parts; }
+
+            var rtb = new RichTextBox();
+            rtb.Document = new FlowDocument();
+            try
+            {
+                using (var ms = new System.IO.MemoryStream(bytes))
+                {
+                    var tr = new TextRange(rtb.Document.ContentStart, rtb.Document.ContentEnd);
+                    tr.Load(ms, DataFormats.Rtf);
+                }
+            }
+            catch
+            {
+                // 个别老描述可能直接存纯文本，退回原文
+                parts.Add(new DocPart { Text = Encoding.UTF8.GetString(bytes) });
+                return parts;
+            }
+
+            foreach (var block in rtb.Document.Blocks)
+            {
+                var para = block as Paragraph;
+                if (para == null)
+                {
+                    // 列表、表格等其它块：直接取纯文本
+                    var t = new TextRange(block.ContentStart, block.ContentEnd).Text.TrimEnd();
+                    if (t.Length > 0) parts.Add(new DocPart { Text = t });
+                    continue;
+                }
+
+                // 段落里图片与文字可能混排，按 inline 顺序切开
+                var buf = new StringBuilder();
+                foreach (var inline in para.Inlines)
+                {
+                    var ui = inline as InlineUIContainer;
+                    if (ui != null)
+                    {
+                        var img = ui.Child as Image;
+                        if (img != null && img.Source is BitmapSource)
+                        {
+                            var pending = buf.ToString().TrimEnd();
+                            if (pending.Length > 0) { parts.Add(new DocPart { Text = pending }); buf.Clear(); }
+                            parts.Add(new DocPart { IsImage = true, Image = (BitmapSource)img.Source });
+                            continue;
+                        }
+                    }
+                    var run = inline as Run;
+                    if (run != null) { buf.Append(run.Text); continue; }
+                    var lb = inline as LineBreak;
+                    if (lb != null) { buf.AppendLine(); continue; }
+                    // 其它 inline（超链接等）：取纯文本
+                    try { buf.Append(new TextRange(inline.ContentStart, inline.ContentEnd).Text); } catch { }
+                }
+                var rest = buf.ToString().TrimEnd();
+                if (rest.Length > 0) parts.Add(new DocPart { Text = rest });
+            }
+            return parts;
+        }
+
+        private static void AppendRow(StringBuilder md, string key, string val)
+        {
+            md.Append("| ").Append(key).Append(" | ").Append((val ?? "").Replace("|", "\\|"))
+              .Append(" |").AppendLine();
+        }
+
+        private static int RunShow(Type tBllTask, Type tTask, object taskSvc, string connStr,
+                                   Dictionary<string, string> args)
+        {
+            int id;
+            if (!int.TryParse(args["show"], out id)) { Console.Error.WriteLine("--show 必须是任务号数字"); return 2; }
+
+            var getM = tBllTask.GetMethod("Get", new Type[] { typeof(int) });
+            object task;
+            try { task = getM.Invoke(taskSvc, new object[] { id }); }
+            catch (Exception ex) { Console.Error.WriteLine("读取任务失败: " + Flat(ex)); return 3; }
+            var loadedId = Get(tTask, task, "id");
+            if (task == null || loadedId == null || Convert.ToInt32(loadedId) != id)
+            { Console.Error.WriteLine("任务不存在: " + id); return 3; }
+
+            // ---- 输出位置：给了 --out 就写文件，否则打印到标准输出 ----
+            string outFile = null;
+            if (args.ContainsKey("out") && !string.IsNullOrWhiteSpace(args["out"]))
+                outFile = System.IO.Path.GetFullPath(args["out"]);
+            string outDir = outFile != null
+                ? System.IO.Path.GetDirectoryName(outFile)
+                : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "proj-show");
+            if (!System.IO.Directory.Exists(outDir)) System.IO.Directory.CreateDirectory(outDir);
+
+            string imgDirName = id + "-img";
+            string imgDir = args.ContainsKey("imgout") && !string.IsNullOrWhiteSpace(args["imgout"])
+                ? System.IO.Path.GetFullPath(args["imgout"])
+                : System.IO.Path.Combine(outDir, imgDirName);
+
+            // ---- 正文：一个任务可能有多条 ttext 记录，按时间顺序全取 ----
+            var texts = new List<string>();
+            try
+            {
+                using (var c = new MySql.Data.MySqlClient.MySqlConnection(connStr))
+                {
+                    c.Open();
+                    using (var cmd = c.CreateCommand())
+                    {
+                        cmd.CommandText = "SELECT text FROM ttext WHERE task_id=@t ORDER BY created_dt, id";
+                        cmd.Parameters.AddWithValue("@t", id);
+                        using (var r = cmd.ExecuteReader())
+                            while (r.Read()) if (!r.IsDBNull(0)) texts.Add(r.GetString(0));
+                    }
+                }
+            }
+            catch (Exception ex) { Console.Error.WriteLine("读取描述失败: " + Flat(ex)); return 5; }
+
+            var md = new StringBuilder();
+            md.Append("# 任务 ").Append(id).Append(' ').Append(Fmt(Get(tTask, task, "name"))).AppendLine();
+            md.AppendLine();
+            md.AppendLine("| 项 | 值 |");
+            md.AppendLine("|---|---|");
+            AppendRow(md, "状态", Fmt(Get(tTask, task, "status")));
+            AppendRow(md, "任务类别", Fmt(Get(tTask, task, "category")));
+            AppendRow(md, "负责人", Fmt(Get(tTask, task, "leader")));
+            AppendRow(md, "客户", Fmt(Get(tTask, task, "client")));
+            AppendRow(md, "联系方式", Fmt(Get(tTask, task, "tele")));
+            AppendRow(md, "需求人", Fmt(Get(tTask, task, "requestor")));
+            AppendRow(md, "申请时间", Fmt(Get(tTask, task, "request_time")));
+            AppendRow(md, "计划完成", Fmt(Get(tTask, task, "plan_time")));
+            md.AppendLine();
+
+            // ---- 需求正文 ----
+            md.AppendLine("## 需求正文");
+            md.AppendLine();
+            int imgNo = 0;
+            if (texts.Count == 0)
+            {
+                md.AppendLine("（该任务没有填写描述正文，需求可能在附件里）");
+                md.AppendLine();
+            }
+            foreach (var raw in texts)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                foreach (var p in ParseRtf(raw))
+                {
+                    if (!p.IsImage)
+                    {
+                        var body = p.Text.Replace("\r\n", "\n").TrimEnd();
+                        if (body.Trim().Length > 0) { md.AppendLine(body); md.AppendLine(); }
+                        continue;
+                    }
+                    imgNo++;
+                    if (!System.IO.Directory.Exists(imgDir)) System.IO.Directory.CreateDirectory(imgDir);
+                    var png = System.IO.Path.Combine(imgDir, "img" + imgNo + ".png");
+                    try
+                    {
+                        var enc = new PngBitmapEncoder();
+                        enc.Frames.Add(BitmapFrame.Create(p.Image));
+                        using (var fs = System.IO.File.Create(png)) enc.Save(fs);
+                        md.Append("![图 ").Append(imgNo).Append("](").Append(imgDirName)
+                          .Append("/img").Append(imgNo).Append(".png)").AppendLine();
+                        md.AppendLine();
+                    }
+                    catch (Exception ex)
+                    {
+                        md.AppendLine("（第 " + imgNo + " 张图片导出失败：" + ex.Message + "）");
+                        md.AppendLine();
+                    }
+                }
+            }
+
+            // ---- 附件：走 BLL.Task.GetAttachList，文件是否真实存在一并标出 ----
+            var attaches = new List<object>();
+            try
+            {
+                var am = tBllTask.GetMethod("GetAttachList", new Type[] { tTask });
+                if (am != null)
+                {
+                    var raw = am.Invoke(taskSvc, new object[] { task }) as System.Collections.IEnumerable;
+                    if (raw != null) foreach (var a in raw) if (a != null) attaches.Add(a);
+                }
+            }
+            catch { }
+
+            if (attaches.Count > 0)
+            {
+                md.AppendLine("## 附件");
+                md.AppendLine();
+                md.AppendLine("| 文件名 | 目录 | 文件状态 |");
+                md.AppendLine("|---|---|---|");
+                var tAttach = attaches[0].GetType();
+                foreach (var a in attaches)
+                {
+                    var fn = Convert.ToString(Get(tAttach, a, "fileName"));
+                    var fp = Convert.ToString(Get(tAttach, a, "filePath"));
+                    var state = "文件缺失";
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(fp) && !string.IsNullOrWhiteSpace(fn)
+                            && System.IO.File.Exists(System.IO.Path.Combine(fp, fn))) state = "存在";
+                    }
+                    catch { }
+                    md.Append("| ").Append((fn ?? "").Replace("|", "\\|"))
+                      .Append(" | ").Append((fp ?? "").Replace("|", "\\|"))
+                      .Append(" | ").Append(state).AppendLine(" |");
+                }
+                md.AppendLine();
+            }
+
+            var text = md.ToString();
+            if (outFile != null)
+            {
+                System.IO.File.WriteAllText(outFile, text, new UTF8Encoding(false));
+                Console.WriteLine("已写出: " + outFile);
+                if (imgNo > 0) Console.WriteLine("图片目录: " + imgDir);
+            }
+            else Console.Write(text);
+            return 0;
+        }
+
         private static void PrintHelp()
         {
             Console.WriteLine("ProjTaskTool - 用 Proj 官方 BLL 层登记任务");
@@ -652,6 +888,11 @@ namespace ProjTaskTool
             Console.WriteLine("  清空人员字段会连带清掉对应的完成标志与完成时间（BLL 规则）");
             Console.WriteLine("");
             Console.WriteLine("注意: parent_id 强制写 0，否则看板列表看不到该任务。");
+            Console.WriteLine("");
+            Console.WriteLine("只读查看需求: ProjTaskTool --show <任务号> [--out <md路径>] [--imgout <图片目录>]");
+            Console.WriteLine("  输出任务字段、需求正文(Markdown)、正文内图片(导出 PNG)、附件清单");
+            Console.WriteLine("  图片默认导出到 md 同目录的 <任务号>-img 下，不导出则读不到图的内容");
+            Console.WriteLine("  只读，不写库，不改任何字段");
         }
     }
 
