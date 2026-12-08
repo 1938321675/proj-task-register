@@ -190,11 +190,83 @@ SELECT COUNT(*) FROM tconfig WHERE cat='task_category' AND val=(SELECT category 
 
 ## 给已有任务补描述
 
+**Proj 软件只显示该任务的第一条 `ttext` 记录**（`BLL.Text.Get(Task)` 就只返回这一条）。所以给已有任务补内容，必须写进第一条记录的正文里，不能另插一条记录——另插的记录界面上看不到。
+
+两个工具都写第一条记录，区别在于是覆盖还是追加：
+
+| 工具 | 行为 | 用在什么时候 |
+|---|---|---|
+| `AppendText.exe` | 读出现有正文，在**末尾接着写** | 任务有了新进展、现场补充、排查结论 |
+| `UpdateText.exe` | 用新内容**整篇替换**现有正文 | 需求写错了，要重写 |
+
 ```powershell
-& "<skill>\scripts\UpdateText.exe" <任务号> "<note.txt路径>" "<图片路径>"
+# 追加到末尾（补进展、补结论用这个）
+& "<skill>\scripts\AppendText.exe" <任务号> "<note.txt路径>" "<图片路径1;图片路径2>"
+
+# 整篇覆盖（需求写错要重写才用）
+& "<skill>\scripts\UpdateText.exe" <任务号> "<note.txt路径>" "<图片路径1;图片路径2>"
 ```
 
-只更新已有的 `ttext` 记录，不会重复插入。
+两个工具都支持多图，路径之间用 `;` 或 `|` 分隔，不存在的路径自动跳过；第三个参数可以不给，只写文字。原有的文字和图片都会保留，新内容接在后面。
+
+返回码：0 成功，2 参数不足，3 任务不存在，9 运行异常。
+
+### 写入后必须核对
+
+```powershell
+& "<skill>\scripts\ProjTaskTool.exe" --show <任务号>
+```
+
+看新内容是否出现在正文末尾、原有图片是否都还在。`--show` 会把该任务全部 `ttext` 记录按时间顺序拼接输出，而软件只读第一条，两者不一致时以软件行为为准。
+
+### 历史上多插过记录的任务
+
+早期工具在任务下另插过 `ttext` 记录（如 2651 曾有 id=3467），这些记录软件读不到，属于脏数据。清理方式：先确认要保留的内容已并入第一条记录，再删掉多出来的记录。
+
+```sql
+DELETE FROM ttext WHERE task_id=<任务号> AND id<><第一条记录id>;
+```
+
+### 描述写错了怎么修
+
+补内容时容易出的两类错：末尾图片放错、同一段文字重复。改之前先看清结构，别凭印象猜。
+
+**第一步，看清结构**（只读，不写库）：
+
+```powershell
+& "<skill>\scripts\DumpText.exe" <任务号>
+```
+
+输出每个段落的编号、类型和内容预览：
+
+```
+段落总数 = 15
+=== 段落明细 ===
+  #1 [图片 x1]
+  #3 [文字] 设置完原点没有去初始化，就可能会出现问题
+  #4 [空段落]
+  #13 [文字] 检修相机轴采用跟激光相机轴不同的默认值
+  #14 [图片 x1]
+  #15 [文字] 检修相机轴采用跟激光相机轴不同的默认值
+```
+
+**第二步，删掉末尾错误的段落再重写**：
+
+```powershell
+& "<skill>\scripts\FixTail.exe" <任务号> "<note.txt路径>" "<图片路径|->" <删除末尾段落数>
+```
+
+第三个参数给 `-` 表示不带图片。上面的例子删 3 段后重新追加正确的文字和图片：
+
+```powershell
+& "<skill>\scripts\FixTail.exe" 2651 "<note.txt路径>" "<图片路径>" 3
+```
+
+执行时会打印每一段删掉的是什么，删完再追加。图片路径仍然支持 `;` 分隔多张。
+
+**第三步，再跑一次 `DumpText.exe` 确认段落结构符合预期**，最后用 `--show` 看图片内容是否正确。
+
+段落数与图片数的对应关系要留意：一张图片占一个段落，空行也占一个段落，删除数要按 `DumpText` 的实际编号来数。
 
 ## 改状态
 
@@ -279,14 +351,20 @@ SELECT cat, val FROM tconfig WHERE cat IN ('task_category','task_status','task_p
   SKILL.md
   scripts\ProjTaskTool.exe   新建任务（+描述+图片+附件）；--id 改字段；--show 只读查看需求
   scripts\ProjTaskTool.cs    源码，改默认值或加参数后重编译
-  scripts\UpdateText.exe     给已有任务补/改描述
+  scripts\UpdateText.exe     覆盖第一条描述（整篇重写）
   scripts\UpdateText.cs      源码
+  scripts\AppendText.exe     在描述末尾追加内容（补进展、补结论）
+  scripts\AppendText.cs      源码
+  scripts\DumpText.exe       只读列出描述段落结构（文字/图片/空行，带编号）
+  scripts\DumpText.cs        源码
+  scripts\FixTail.exe        删掉末尾 N 段再重新追加（修正写错的结尾）
+  scripts\FixTail.cs         源码
   scripts\check-env.ps1      环境自检（新机器先跑）
   scripts\proj-defaults.example.json  本机配置模板
   scripts\build.ps1          重编译脚本（自动用自身所在目录）
   assets\img\                描述配图暂存
 ```
 
-重编译直接跑 `scripts\build.ps1`，它会把输出先指到 `C:\Windows\TEMP` 再搬回，避开加密标记。需要引用的程序集在 `D:\Proj\`，WPF 的在 `C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\`。
+重编译跑 `scripts\build.ps1 -Name <源文件名>`（缺省编译 ProjTaskTool），它会把输出先指到 `C:\Windows\TEMP` 再搬回，避开加密标记。需要引用的程序集在 `D:\Proj\`，WPF 的在 `C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\`。
 
 脚本里两个细节已经踩过坑：WPF 的 `PresentationCore` / `PresentationFramework` / `WindowsBase` / `System.Xaml` 四个引用缺一不可（描述用 `RichTextBox` 生成 RTF，缺了报 CS0234/CS0246）；`$refs` 必须逐项作为独立参数传给 `csc`，拼成一整串会报 CS2021「文件名太长或无效」。

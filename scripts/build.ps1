@@ -1,7 +1,12 @@
-# 在 C 盘编译后搬移，避免 secWall 把 csc 写成受控文件导致 exe 无法启动
+﻿# 在 C 盘编译后搬移，避免 secWall 把 csc 写成受控文件导致 exe 无法启动
+# 用法: build.ps1 [源文件名(不含扩展名)]，缺省编译 ProjTaskTool
+param([string]$Name = "ProjTaskTool")
+
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$src = Join-Path $here "ProjTaskTool.cs"
-$dst = Join-Path $here "ProjTaskTool.exe"
+$src = Join-Path $here "$Name.cs"
+$dst = Join-Path $here "$Name.exe"
+if(-not(Test-Path $src)){ Write-Host "找不到源文件: $src" -ForegroundColor Red; exit 1 }
+
 $stage = "C:\Windows\TEMP\projtool-stage"
 if(-not(Test-Path $stage)){ New-Item -ItemType Directory -Path $stage -Force | Out-Null }
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -14,10 +19,9 @@ $refs = @(
   'D:\Proj\IGSDatabaseIDatabase.dll','D:\Proj\Dapper.dll','D:\Proj\Utility.dll','D:\Proj\log4net.dll')
 
 # 必须逐项作为独立参数传入；拼成一整串会被 csc 当成单个文件名而报 CS2021
-$cscArgs = @("/nologo","/target:exe","/out:$stage\ProjTaskTool.exe") + ($refs | ForEach-Object { "/r:$_" }) + @($src)
+$cscArgs = @("/nologo","/target:exe","/out:$stage\$Name.exe") + ($refs | ForEach-Object { "/r:$_" }) + @($src)
 & $csc $cscArgs
 if($LASTEXITCODE -ne 0){ Write-Host "编译失败" -ForegroundColor Red; exit 1 }
-Copy-Item "$stage\ProjTaskTool.exe" $dst -Force
+Copy-Item "$stage\$Name.exe" $dst -Force
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "编译完成: $dst" -ForegroundColor Green
-& $dst --help | Select-Object -First 3

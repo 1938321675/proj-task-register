@@ -134,21 +134,51 @@ ProjTaskTool.exe --id 3441 --set status=待测试 --set tester=张三 --commit
 
 ```
 SKILL.md                        Agent 读的说明
-scripts/ProjTaskTool.exe        新建任务 + 改字段，主工具
+scripts/ProjTaskTool.exe        新建任务 + 改字段 + 只读查看，主工具
 scripts/ProjTaskTool.cs         源码，改完用 build.ps1 重编译
-scripts/UpdateText.exe          给已有任务补/改描述
+scripts/AppendText.exe          在描述末尾追加内容（补进展、补结论）
+scripts/AppendText.cs           源码
+scripts/UpdateText.exe          用新内容整篇替换描述
 scripts/UpdateText.cs           源码
+scripts/DumpText.exe            只读列出描述段落结构，改之前先用它看清现状
+scripts/DumpText.cs             源码
+scripts/FixTail.exe             删掉末尾 N 段再重新追加，修正写错的结尾
+scripts/FixTail.cs              源码
 scripts/check-env.ps1           环境自检，安装后先跑这个
 scripts/build.ps1               重编译脚本
 scripts/proj-defaults.example.json  本机配置模板
 evals/evals.json                技能自测用例
 ```
 
+## 描述只认第一条记录
+
+Proj 软件读描述走 `BLL.Text.Get(Task)`，该方法只返回该任务的**第一条** `ttext` 记录。往任务下另插一条记录，数据在库里但界面上看不到。
+
+因此给已有任务补内容，`AppendText.exe` 的做法是读出现有正文、在末尾接着写、再整体写回同一条记录，原有文字和图片都保留。`ProjTaskTool.exe --show` 会把该任务全部 `ttext` 记录按时间拼接输出，看到的内容可能多于界面，以界面为准。
+
+## 描述写错了怎么修
+
+`DumpText.exe` 打印每个段落的编号、类型和内容预览，看清结构后决定删几段：
+
+```powershell
+.\scripts\DumpText.exe 2651
+```
+
+`FixTail.exe` 删掉末尾 N 段，再追加新的文字和图片，第三个参数给 `-` 表示不带图片：
+
+```powershell
+.\scripts\FixTail.exe 2651 "note.txt" "img.png" 3
+```
+
+一张图片占一个段落，空行也占一个段落，删除数按 `DumpText` 的实际编号来数。改完再跑一次 `DumpText.exe` 确认结构。
+
 ## 重编译
 
 ```powershell
-.\scripts\build.ps1
+.\scripts\build.ps1 -Name AppendText
 ```
+
+`-Name` 是源文件名（不含扩展名），缺省编译 `ProjTaskTool`。
 
 脚本会先编译到 `C:\Windows\TEMP` 再复制回来。原因是本机装了透明加密软件，`csc.exe` 属受控写入者，直接编译到受保护目录的 exe 会带加密标记，双击报 "This application could not be started"。同时脚本里 WPF 的四个引用（`PresentationCore` / `PresentationFramework` / `WindowsBase` / `System.Xaml`）缺一不可，`$refs` 必须逐项作为独立参数传给 `csc`，拼成一整串会报 CS2021。
 

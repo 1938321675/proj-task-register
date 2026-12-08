@@ -56,7 +56,7 @@ class UpdateText
 
         int taskId = int.Parse(a[0]);
         string noteText = File.Exists(a[1]) ? File.ReadAllText(a[1]) : a[1];
-        string imgPath = a.Length > 2 ? a[2] : null;
+        var imgPaths = new List<string>(); if (a.Length > 2 && !string.IsNullOrWhiteSpace(a[2])) foreach (var s in a[2].Split(';','|')) if (!string.IsNullOrWhiteSpace(s) && File.Exists(s.Trim())) imgPaths.Add(s.Trim());
 
         // ---- 组装富文本 ----
         var rtb = new RichTextBox();
@@ -70,11 +70,11 @@ class UpdateText
         }
         rtb.Document.Blocks.Add(para);
 
-        if (imgPath != null && File.Exists(imgPath))
+        foreach (var ip0 in imgPaths)
         {
             var bmp = new BitmapImage();
             bmp.BeginInit(); bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.UriSource = new Uri(imgPath, UriKind.Absolute); bmp.EndInit(); bmp.Freeze();
+            bmp.UriSource = new Uri(ip0, UriKind.Absolute); bmp.EndInit(); bmp.Freeze();
             var img = new Image { Source = bmp, Stretch = Stretch.Uniform };
             img.Width = bmp.PixelWidth > 900 ? 900 : bmp.PixelWidth;
             var ip = new Paragraph();
@@ -113,7 +113,7 @@ class UpdateText
         object saved = tBllText.GetMethod("Save").Invoke(svc, new[] { txt });
         Console.WriteLine("任务 " + taskId + " 描述已" + (isNew ? "新建" : "更新"));
         Console.WriteLine("  RTF base64 长度 = " + b64.Length);
-        Console.WriteLine("  含图片 = " + Encoding.ASCII.GetString(Convert.FromBase64String(b64)).Contains("\\pict"));
+        Console.WriteLine("  图片数量 = " + imgPaths.Count);
         Console.WriteLine("  brief = " + brief.Substring(0, Math.Min(80, brief.Length)));
         return 0;
     }
